@@ -326,6 +326,27 @@
       box-shadow: 0 24px 60px rgba(0,0,0,0.55);
       background: var(--dark);
     }
+    .lab-art-status {
+      margin: 0.9rem 0 0;
+      min-height: 1.4em;
+      font-size: 0.9rem;
+      line-height: 1.4;
+      text-align: center;
+      color: var(--cream);
+      opacity: 0.8;
+    }
+    .lab-art-status.is-busy::before {
+      content: '🖌️';
+      display: inline-block;
+      margin-right: 0.4em;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .lab-art-status.is-busy::before { animation: labBrush 1.4s ease-in-out infinite; }
+    }
+    @keyframes labBrush {
+      0%, 100% { transform: rotate(-12deg); }
+      50% { transform: rotate(14deg) translateX(3px); }
+    }
     .lab-name {
       font-family: var(--font-display);
       font-size: clamp(2.6rem, 9vw, 4.5rem);
@@ -738,6 +759,7 @@
         <div class="lab-result" id="lab-result" aria-live="polite">
           <div class="lab-canvas-wrap">
             <canvas class="lab-canvas" id="lab-canvas" width="1200" height="1600" role="img" aria-label="Can label"></canvas>
+            <p class="lab-art-status" id="lab-art-status" role="status" aria-live="polite"></p>
           </div>
           <div class="lab-details">
             <h2 class="lab-name" id="r-name"></h2>
@@ -868,7 +890,83 @@
       var result = document.getElementById('lab-result');
       var canvas = document.getElementById('lab-canvas');
       var copied = document.getElementById('lab-copied');
+      var artStatus = document.getElementById('lab-art-status');
       var current = null;
+      var artRun = 0; // bumped to cancel an in-flight painting
+
+      // ─── AI pig painting (Phase 2A) ───
+      var ART_POLL_MS = 3000;
+      var ART_TIMEOUT_MS = 120000;
+      var ART_FAIL = "Graham's paintbrush has gone missing, boy. You'll have to make do with this pig.";
+
+      function setArtStatus(msg, busy) {
+        artStatus.textContent = msg || '';
+        artStatus.classList.toggle('is-busy', !!busy);
+      }
+
+      function stopArt() {
+        artRun++;
+        setArtStatus('');
+      }
+
+      function getJson(res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          return { status: res.status, ok: res.ok, data: data };
+        });
+      }
+
+      function startArt(concept, headers) {
+        if (!concept.conceptId) return;
+        var run = ++artRun;
+        var started = Date.now();
+        function live() { return run === artRun; }
+        function fail(msg) { if (live()) setArtStatus(msg || ART_FAIL, false); }
+
+        setArtStatus("Graham's painting your pig... (about 30 seconds)", true);
+
+        fetch('/.netlify/functions/lab-art-start', {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify({ conceptId: concept.conceptId }),
+        })
+          .then(getJson)
+          .then(function (r) {
+            if (!live()) return;
+            if (!r.ok || !r.data.jobId) return fail(r.data.error);
+            track('lab_art_start');
+            poll(r.data.jobId);
+          })
+          .catch(function () { fail(); });
+
+        function poll(jobId) {
+          setTimeout(function () {
+            if (!live()) return;
+            if (Date.now() - started > ART_TIMEOUT_MS) return fail("Graham's fallen asleep at the easel, boy. Here's the pig he had already.");
+            fetch('/.netlify/functions/lab-art-status?jobId=' + encodeURIComponent(jobId), { cache: 'no-store' })
+              .then(getJson)
+              .then(function (r) {
+                if (!live()) return;
+                if (r.ok && r.data.status === 'pending') return poll(jobId);
+                if (!r.ok || r.data.status !== 'done' || !r.data.image) return fail();
+                var img = new Image();
+                img.onload = function () {
+                  if (!live()) return;
+                  window.LabLabel.drawArt(img).then(function () {
+                    if (!live()) return;
+                    setArtStatus('');
+                    track('lab_art_complete');
+                  }, function () { fail(); });
+                };
+                img.onerror = function () { fail(); };
+                img.src = r.data.image;
+              })
+              .catch(function () {
+                // A blip on the network: keep trying until the timeout.
+                if (live()) poll(jobId);
+              });
+          }, ART_POLL_MS);
+        }
+      }
 
       // Mates code: visit /lab?mates=CODE once and it's remembered.
       try {
@@ -954,6 +1052,7 @@
         } catch (err) {}
 
         track('lab_start');
+        stopArt();
         result.classList.remove('is-on');
         setBusy(true);
 
@@ -976,6 +1075,7 @@
                 result.classList.add('is-on');
                 track('lab_complete', { style: current.style });
                 result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                startArt(current, headers);
               });
             }
             setBusy(false);
@@ -1057,6 +1157,7 @@
       });
 
       document.getElementById('lab-again').addEventListener('click', function () {
+        stopArt();
         result.classList.remove('is-on');
         errorBox.classList.remove('is-on');
         copied.textContent = '';

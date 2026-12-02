@@ -299,7 +299,25 @@ exports.handler = async function (event) {
 
   try {
     const raw = await generate(input.name, input.style, input.abv);
-    return json(200, clean(raw, input.name, input.style, input.abv));
+    const concept = clean(raw, input.name, input.style, input.abv);
+    // Keep what the painter needs server-side; the client only gets an id,
+    // so it can never send its own pigScene for art.
+    if (concept.pigScene) {
+      try {
+        const conceptId = crypto.randomBytes(16).toString('hex');
+        await getStore('lab-concepts').setJSON(conceptId, {
+          name: concept.name,
+          style: concept.style,
+          pigScene: concept.pigScene,
+          palette: concept.palette,
+          created: Date.now(),
+        });
+        concept.conceptId = conceptId;
+      } catch (err) {
+        console.error('lab-concept store error:', err && err.message); // label still works, just no art
+      }
+    }
+    return json(200, concept);
   } catch (err) {
     console.error('lab-concept generation error:', err);
     return json(502, { error: MSG.broken });
