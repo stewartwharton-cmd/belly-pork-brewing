@@ -10,6 +10,8 @@
                                 an illustration in the art area
                                 (Phase 2 hook; image is any
                                 CanvasImageSource)
+     drawCan(labelCanvas, [target]) → Promise<canvas>, the label
+                                wrapped on a can photo (1536 x 1024)
    ═══════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
@@ -441,5 +443,105 @@
     return compose(state.canvas, state.concept, state.art);
   }
 
-  window.LabLabel = { render: render, drawArt: drawArt, hashString: hashString, size: { width: W, height: H } };
+  // ─── Can mockup (Phase 3A) ───────────────────────────────
+  // Label area on /images/lab-can-blank.webp (1536x1024), measured by
+  // pixel analysis of the cream region. The top and bottom edges are
+  // ellipse arcs: y at the can's centre line, y at its sides.
+  var CAN_SRC = '/images/lab-can-blank.webp';
+  var CAN_W = 1536, CAN_H = 1024;
+  var CAN_LEFT = 581, CAN_RIGHT = 960;
+  var CAN_TOP_MID = 132, CAN_TOP_EDGE = 154;
+  var CAN_BOT_MID = 902, CAN_BOT_EDGE = 888;
+  var CAN_WRAP = 70 * Math.PI / 180; // half the visible wrap (140 degrees)
+  var canPromise = null;
+
+  function loadCan() {
+    if (!canPromise) {
+      canPromise = new Promise(function (resolve, reject) {
+        var img = new Image();
+        img.onload = function () { resolve(img); };
+        img.onerror = function () { canPromise = null; reject(new Error('Can image failed to load')); };
+        img.src = CAN_SRC;
+      });
+    }
+    return canPromise;
+  }
+
+  // Draws the label wrapped on the can into target (or a new canvas).
+  // Resolves with the canvas; rejects if anything goes wrong.
+  function drawCan(labelCanvas, target) {
+    return loadCan().then(function (can) {
+      var out = target || document.createElement('canvas');
+      out.width = CAN_W;
+      out.height = CAN_H;
+      var ctx = out.getContext('2d');
+      ctx.drawImage(can, 0, 0, CAN_W, CAN_H);
+
+      var cx = (CAN_LEFT + CAN_RIGHT) / 2;
+      var hw = (CAN_RIGHT - CAN_LEFT) / 2;
+      var x0 = CAN_LEFT, y0 = CAN_TOP_MID;
+      var rw = CAN_RIGHT - CAN_LEFT + 1, rh = CAN_BOT_MID - CAN_TOP_MID + 1;
+
+      // Pre-scale the label so nearest-neighbour sampling stays smooth.
+      var sw = Math.round(rw * 1.5), sh = rh;
+      var small = document.createElement('canvas');
+      small.width = sw; small.height = sh;
+      var sctx = small.getContext('2d');
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(labelCanvas, 0, 0, sw, sh);
+      var src = sctx.getImageData(0, 0, sw, sh).data;
+
+      var region = ctx.getImageData(x0, y0, rw, rh);
+      var px = region.data;
+      var sinA = Math.sin(CAN_WRAP);
+
+      function curve(t) { return 1 - Math.sqrt(Math.max(0, 1 - t * t)); }
+      function lum(i) { return 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]; }
+
+      // Pass 1: per-column geometry and the label area's average luminance.
+      var cols = [];
+      var sum = 0, n = 0, x, y, i;
+      for (x = 0; x < rw; x++) {
+        var t = (x0 + x + 0.5 - cx) / hw;
+        if (Math.abs(t) >= 1) { cols.push(null); continue; }
+        var c = curve(t);
+        var top = CAN_TOP_MID + (CAN_TOP_EDGE - CAN_TOP_MID) * c;
+        var bot = CAN_BOT_MID + (CAN_BOT_EDGE - CAN_BOT_MID) * c;
+        var u = (Math.asin(t * sinA) / CAN_WRAP + 1) / 2;
+        cols.push({ t: t, top: top, bot: bot, sx: Math.min(sw - 1, Math.floor(u * sw)), side: hw * (1 - Math.abs(t)) });
+        for (y = Math.ceil(top - y0); y <= Math.floor(bot - y0); y++) {
+          sum += lum((y * rw + x) * 4); n++;
+        }
+      }
+      if (!n) throw new Error('Empty can label area');
+      var avg = sum / n;
+
+      // Pass 2: sample the label, multiply in the can's lighting, and
+      // feather the last pixel at every edge so the clip isn't jagged.
+      for (x = 0; x < rw; x++) {
+        var col = cols[x];
+        if (!col) continue;
+        var span = col.bot - col.top;
+        for (y = 0; y < rh; y++) {
+          var yy = y0 + y + 0.5;
+          var edge = Math.min(col.side, yy - col.top, col.bot - yy) - 0.5;
+          if (edge <= 0) continue;
+          var a = Math.min(1, edge / 1.5);
+          var v = (yy - col.top) / span;
+          var sy = Math.min(sh - 1, Math.max(0, Math.floor(v * sh)));
+          var si = (sy * sw + col.sx) * 4;
+          i = (y * rw + x) * 4;
+          var light = lum(i) / avg;
+          for (var k = 0; k < 3; k++) {
+            var lit = Math.min(255, src[si + k] * light);
+            px[i + k] = Math.round(px[i + k] + (lit - px[i + k]) * a);
+          }
+        }
+      }
+      ctx.putImageData(region, x0, y0);
+      return out;
+    });
+  }
+
+  window.LabLabel = { render: render, drawArt: drawArt, drawCan: drawCan, hashString: hashString, size: { width: W, height: H } };
 })();

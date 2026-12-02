@@ -326,6 +326,46 @@
       box-shadow: 0 24px 60px rgba(0,0,0,0.55);
       background: var(--dark);
     }
+    .lab-canvas[hidden], .lab-can-frame[hidden] { display: none; }
+    .lab-can-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+      background: var(--dark);
+    }
+    /* Show the middle of the 1536x1024 can photo in the same 3:4 frame. */
+    .lab-can {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      height: 100%;
+      width: auto;
+      aspect-ratio: 3 / 2;
+      transform: translateX(-50%);
+    }
+    .lab-view-toggle {
+      display: flex;
+      justify-content: center;
+      gap: 0.4rem;
+      margin-top: 0.9rem;
+    }
+    .lab-view-toggle button {
+      min-height: 36px;
+      padding: 0.3rem 0.9rem;
+      background: transparent;
+      color: var(--cream);
+      border: 1px solid rgba(246,239,227,0.3);
+      font-family: var(--font-mono);
+      font-weight: 600;
+      font-size: var(--text-xs);
+      letter-spacing: var(--tracking-mono);
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    .lab-view-toggle button[aria-pressed="true"] { background: var(--cream); color: var(--dark); border-color: var(--cream); }
+    .lab-view-toggle button:disabled { opacity: 0.4; cursor: not-allowed; }
     .lab-art-status {
       margin: 0.9rem 0 0;
       min-height: 1.4em;
@@ -758,7 +798,14 @@
 
         <div class="lab-result" id="lab-result" aria-live="polite">
           <div class="lab-canvas-wrap">
+            <div class="lab-can-frame" id="lab-can-frame" hidden>
+              <canvas class="lab-can" id="lab-can" width="1536" height="1024" role="img" aria-label="Can mockup"></canvas>
+            </div>
             <canvas class="lab-canvas" id="lab-canvas" width="1200" height="1600" role="img" aria-label="Can label"></canvas>
+            <div class="lab-view-toggle" role="group" aria-label="Label view">
+              <button type="button" id="lab-view-can" aria-pressed="true">Can</button>
+              <button type="button" id="lab-view-flat" aria-pressed="false">Flat label</button>
+            </div>
             <p class="lab-art-status" id="lab-art-status" role="status" aria-live="polite"></p>
           </div>
           <div class="lab-details">
@@ -865,7 +912,7 @@
     </button>
   </div>
 
-  <script src="js/lab-label.js?v=2"></script>
+  <script src="js/lab-label.js?v=3"></script>
   <script>
     // ─── Analytics (no names or personal data) ───
     function track(name, params) {
@@ -891,7 +938,58 @@
       var canvas = document.getElementById('lab-canvas');
       var copied = document.getElementById('lab-copied');
       var artStatus = document.getElementById('lab-art-status');
+      var canFrame = document.getElementById('lab-can-frame');
+      var canCanvas = document.getElementById('lab-can');
+      var viewCanBtn = document.getElementById('lab-view-can');
+      var viewFlatBtn = document.getElementById('lab-view-flat');
       var current = null;
+
+      // ─── Can mockup (Phase 3A): optional, falls back to the flat label ───
+      var view = 'can';
+      var canOk = false;
+      var canRun = 0;
+
+      function showingCan() { return view === 'can' && canOk; }
+
+      function applyView() {
+        var can = showingCan();
+        canFrame.hidden = !can;
+        canvas.hidden = can;
+        viewCanBtn.disabled = !canOk;
+        viewCanBtn.setAttribute('aria-pressed', String(can));
+        viewFlatBtn.setAttribute('aria-pressed', String(!can));
+      }
+
+      function refreshCan() {
+        var run = ++canRun;
+        try {
+          return Promise.resolve(window.LabLabel.drawCan(canvas, canCanvas)).then(function () {
+            if (run !== canRun) return;
+            canOk = true;
+            applyView();
+          }, function (err) {
+            if (run !== canRun) return;
+            console.warn('[lab] can mockup failed, showing flat label:', err);
+            canOk = false;
+            applyView();
+          });
+        } catch (err) {
+          console.warn('[lab] can mockup failed, showing flat label:', err);
+          canOk = false;
+          applyView();
+          return Promise.resolve();
+        }
+      }
+
+      function resetCan() {
+        canRun++;
+        canOk = false;
+        applyView();
+      }
+
+      viewCanBtn.addEventListener('click', function () { view = 'can'; applyView(); });
+      viewFlatBtn.addEventListener('click', function () { view = 'flat'; applyView(); });
+      applyView();
       var artRun = 0; // bumped to cancel an in-flight painting
 
       // ─── AI pig painting (Phase 2A) ───
@@ -973,6 +1071,7 @@
                     if (!live()) return;
                     console.log('[lab] art drawn');
                     setArtStatus('');
+                    refreshCan();
                     track('lab_art_complete');
                   }, function (err) { fail(null, err); });
                 };
@@ -1046,6 +1145,7 @@
         setText('r-quote', '“' + c.grahamQuote + '”');
         setText('r-browny', '“' + c.brownyInsult + '”');
         canvas.setAttribute('aria-label', 'Can label for ' + c.name + ', ' + c.style + ', ' + Number(c.abv).toFixed(1) + '% ABV');
+        canCanvas.setAttribute('aria-label', 'Can of ' + c.name + ', ' + c.style + ', ' + Number(c.abv).toFixed(1) + '% ABV');
       }
 
       form.addEventListener('submit', function (e) {
@@ -1073,6 +1173,7 @@
 
         track('lab_start');
         stopArt();
+        resetCan();
         result.classList.remove('is-on');
         setBusy(true);
 
@@ -1129,6 +1230,7 @@
         }
         Promise.resolve(drawn).then(function () {
           console.log('[lab] label rendered');
+          refreshCan();
           startArt(current, headers); // no point paying for art if the label can't draw
         }, function (err) {
           console.error('[lab] label render failed:', err);
@@ -1136,24 +1238,25 @@
         });
       }
 
-      function fileName(name) {
+      function fileName(name, suffix) {
         var slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-        return 'belly-pork-' + (slug || 'beer') + '.png';
+        return 'belly-pork-' + (slug || 'beer') + (suffix || '') + '.png';
       }
 
       document.getElementById('lab-download').addEventListener('click', function () {
         if (!current) return;
-        canvas.toBlob(function (blob) {
+        var can = showingCan();
+        (can ? canCanvas : canvas).toBlob(function (blob) {
           if (!blob) return;
           var url = URL.createObjectURL(blob);
           var a = document.createElement('a');
           a.href = url;
-          a.download = fileName(current.name);
+          a.download = fileName(current.name, can ? '-can' : '');
           document.body.appendChild(a);
           a.click();
           a.remove();
           setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-          track('lab_download');
+          track('lab_download', { view: can ? 'can' : 'flat' });
         }, 'image/png');
       });
 
@@ -1199,6 +1302,7 @@
 
       document.getElementById('lab-again').addEventListener('click', function () {
         stopArt();
+        resetCan();
         result.classList.remove('is-on');
         errorBox.classList.remove('is-on');
         copied.textContent = '';
