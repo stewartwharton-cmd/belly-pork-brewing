@@ -865,7 +865,7 @@
     </button>
   </div>
 
-  <script src="js/lab-label.js?v=1"></script>
+  <script src="js/lab-label.js?v=2"></script>
   <script>
     // ─── Analytics (no names or personal data) ───
     function track(name, params) {
@@ -915,53 +915,73 @@
         });
       }
 
+      // Everything in here is optional: any failure leaves the placeholder pig.
       function startArt(concept, headers) {
-        if (!concept.conceptId) return;
         var run = ++artRun;
-        var started = Date.now();
         function live() { return run === artRun; }
-        function fail(msg) { if (live()) setArtStatus(msg || ART_FAIL, false); }
+        function fail(msg, err) {
+          if (err) console.warn('[lab] art failed:', err);
+          if (live()) { try { setArtStatus(msg || ART_FAIL, false); } catch (e) {} }
+        }
 
-        setArtStatus("Graham's painting your pig... (about 30 seconds)", true);
+        try {
+          if (!concept || !concept.conceptId) {
+            console.warn('[lab] no conceptId in concept response, skipping art');
+            return;
+          }
+          var started = Date.now();
+          console.log('[lab] art start called');
+          setArtStatus("Graham's painting your pig... (about 30 seconds)", true);
 
-        fetch('/.netlify/functions/lab-art-start', {
-          method: 'POST',
-          headers: headers,
-          body: JSON.stringify({ conceptId: concept.conceptId }),
-        })
-          .then(getJson)
-          .then(function (r) {
-            if (!live()) return;
-            if (!r.ok || !r.data.jobId) return fail(r.data.error);
-            track('lab_art_start');
-            poll(r.data.jobId);
+          fetch('/.netlify/functions/lab-art-start', {
+            method: 'POST',
+            headers: headers,
+            body: JSON.stringify({ conceptId: concept.conceptId }),
           })
-          .catch(function () { fail(); });
+            .then(getJson)
+            .then(function (r) {
+              if (!live()) return;
+              console.log('[lab] art start response: HTTP ' + r.status, r.data.jobId ? 'jobId ok' : (r.data.error || ''));
+              if (!r.ok || !r.data.jobId) return fail(r.data.error);
+              track('lab_art_start');
+              poll(r.data.jobId);
+            })
+            .catch(function (err) { fail(null, err); });
+        } catch (err) {
+          fail(null, err);
+        }
 
         function poll(jobId) {
           setTimeout(function () {
             if (!live()) return;
-            if (Date.now() - started > ART_TIMEOUT_MS) return fail("Graham's fallen asleep at the easel, boy. Here's the pig he had already.");
+            if (Date.now() - started > ART_TIMEOUT_MS) {
+              console.warn('[lab] art timed out');
+              return fail("Graham's fallen asleep at the easel, boy. Here's the pig he had already.");
+            }
             fetch('/.netlify/functions/lab-art-status?jobId=' + encodeURIComponent(jobId), { cache: 'no-store' })
               .then(getJson)
               .then(function (r) {
                 if (!live()) return;
+                console.log('[lab] art poll: HTTP ' + r.status + ' ' + (r.data.status || '?'));
                 if (r.ok && r.data.status === 'pending') return poll(jobId);
                 if (!r.ok || r.data.status !== 'done' || !r.data.image) return fail();
+                console.log('[lab] art received');
                 var img = new Image();
                 img.onload = function () {
                   if (!live()) return;
-                  window.LabLabel.drawArt(img).then(function () {
+                  Promise.resolve().then(function () { return window.LabLabel.drawArt(img); }).then(function () {
                     if (!live()) return;
+                    console.log('[lab] art drawn');
                     setArtStatus('');
                     track('lab_art_complete');
-                  }, function () { fail(); });
+                  }, function (err) { fail(null, err); });
                 };
-                img.onerror = function () { fail(); };
+                img.onerror = function (err) { fail(null, err); };
                 img.src = r.data.image;
               })
-              .catch(function () {
+              .catch(function (err) {
                 // A blip on the network: keep trying until the timeout.
+                console.warn('[lab] art poll error, retrying:', err);
                 if (live()) poll(jobId);
               });
           }, ART_POLL_MS);
@@ -1061,39 +1081,60 @@
           headers: headers,
           body: JSON.stringify(payload),
         })
-          .then(function (res) {
-            return res.json().catch(function () { return {}; }).then(function (data) {
-              return { status: res.status, ok: res.ok, data: data };
-            });
+          .then(getJson, function (err) {
+            console.error('[lab] concept fetch failed:', err);
+            return { status: 0, ok: false, data: {} };
           })
-          .then(function (r) {
-            if (r.ok) {
-              current = r.data;
-              fill(current);
-              return window.LabLabel.render(canvas, current).then(function () {
-                setBusy(false);
-                result.classList.add('is-on');
-                track('lab_complete', { style: current.style });
-                result.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                startArt(current, headers);
-              });
-            }
+          .then(function (r) { onConcept(r, headers); })
+          .catch(function (err) {
+            // Only reached if something in onConcept slipped past its own guards.
+            console.error('[lab] unexpected error after concept:', err);
             setBusy(false);
-            if (r.status === 400) {
-              showError(r.data.error || "Graham can't read that, boy. Try a different name.");
-            } else if (r.status === 429) {
-              showError(r.data.error || "Graham's gone for a run. Try again tomorrow, boy.");
-            } else if (r.status === 404) {
-              showError("Can't find the Lab right now, boy. Run netlify dev if you're testing locally.");
-            } else {
-              showError(r.data.error || "Graham's knocked his pint over the notes. Give it another go in a minute, boy.");
-            }
-          })
-          .catch(function () {
-            setBusy(false);
-            showError("Can't reach the brewery, boy. Check your signal and try again.");
+            showError("Graham's smudged the label, boy. Give it another go. (" + ((err && err.message) || 'unknown error') + ')');
           });
       });
+
+      function onConcept(r, headers) {
+        setBusy(false);
+        var data = (r.data && typeof r.data === 'object') ? r.data : {};
+
+        if (!r.ok || !data.name) {
+          console.warn('[lab] concept failed: HTTP ' + r.status, data);
+          var tag = r.status ? ' (HTTP ' + r.status + ')' : ' (no response)';
+          var msg;
+          if (r.status === 0) msg = "Can't reach the brewery, boy. Check your signal and try again.";
+          else if (r.status === 400) msg = data.error || "Graham can't read that, boy. Try a different name.";
+          else if (r.status === 429) msg = data.error || "Graham's gone for a run. Try again tomorrow, boy.";
+          else if (r.status === 404) msg = "Can't find the Lab right now, boy. Run netlify dev if you're testing locally.";
+          else msg = data.error || "Graham's knocked his pint over the notes. Give it another go in a minute, boy.";
+          showError(msg + tag);
+          return;
+        }
+
+        current = data;
+        console.log('[lab] concept received:', { name: current.name, style: current.style, abv: current.abv, conceptId: current.conceptId || null });
+
+        // 1. Details and the result panel: always shown straight away.
+        try { fill(current); } catch (err) { console.error('[lab] fill failed:', err); }
+        result.classList.add('is-on');
+        track('lab_complete', { style: current.style });
+        try { result.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) {}
+
+        // 2. The label with the placeholder pig, then (separately) the AI art.
+        var drawn;
+        try {
+          drawn = window.LabLabel.render(canvas, current);
+        } catch (err) {
+          drawn = Promise.reject(err);
+        }
+        Promise.resolve(drawn).then(function () {
+          console.log('[lab] label rendered');
+          startArt(current, headers); // no point paying for art if the label can't draw
+        }, function (err) {
+          console.error('[lab] label render failed:', err);
+          showError("Graham's smudged the label drawing, boy, but here's your beer. (" + ((err && err.message) || 'render error') + ')');
+        });
+      }
 
       function fileName(name) {
         var slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
