@@ -53,10 +53,8 @@ async function paint(concept) {
   form.append('model', 'gpt-image-1');
   form.append('quality', 'medium');
   form.append('size', '1024x1536');
-  // JPEG keeps the status response well under Netlify's 6 MB limit.
-  form.append('output_format', 'jpeg');
-  form.append('output_compression', '88');
-  form.append('prompt', buildPrompt(concept));
+  form.append('n', '1');
+  form.append('prompt', String(buildPrompt(concept)));
   for (const ref of loadRefs()) {
     form.append('image[]', new Blob([ref.data], { type: ref.type }), ref.name);
   }
@@ -67,14 +65,22 @@ async function paint(concept) {
     body: form,
   });
   if (!res.ok) {
-    let code = '';
-    try { const e = await res.json(); code = (e.error && (e.error.code || e.error.type)) || ''; } catch {}
-    throw new Error('images HTTP ' + res.status + (code ? ' ' + code : ''));
+    let e = {};
+    try { e = (await res.json()).error || {}; } catch {}
+    const err = new Error('images HTTP ' + res.status + (e.code ? ' ' + e.code : ''));
+    err.detail = {
+      status: res.status,
+      code: e.code || e.type || null,
+      param: e.param || null,
+      // OpenAI messages can echo a masked key; strip anything key-shaped anyway.
+      message: String(e.message || '').replace(/sk-[A-Za-z0-9_*-]+/g, '[key]').slice(0, 500),
+    };
+    throw err;
   }
   const data = await res.json();
   const b64 = data.data && data.data[0] && data.data[0].b64_json;
   if (!b64) throw new Error('no image returned');
-  return { b64, mime: 'image/jpeg' };
+  return { b64, mime: 'image/png' }; // gpt-image-1 default output
 }
 
 exports.handler = async function (event) {
@@ -104,8 +110,9 @@ exports.handler = async function (event) {
     const img = await paint(job.concept);
     await jobs.setJSON(jobId, { status: 'done', created: job.created, mime: img.mime, image: img.b64 });
   } catch (err) {
-    console.error('lab-art-background error:', err && err.message);
-    await jobs.setJSON(jobId, { status: 'error', created: job.created }).catch(() => {});
+    const detail = (err && err.detail) || { message: String((err && err.message) || err).slice(0, 500) };
+    console.error('lab-art-background error:', err && err.message, JSON.stringify(detail));
+    await jobs.setJSON(jobId, { status: 'error', created: job.created, error: detail }).catch(() => {});
   }
   return { statusCode: 200 };
 };
