@@ -1,7 +1,8 @@
 // Belly Pork Brewing — The Beer Lab: paint the pig (background function)
 // POST { jobId } → 202 (Netlify replies straight away; this keeps running).
 // Only works on a job lab-art-start created (status 'pending'), so limits
-// are already counted there. Calls the OpenAI image edit endpoint with our
+// are already reserved there; if painting fails the reservation is refunded
+// here, so failed jobs don't use up anyone's quota. Calls the OpenAI image edit endpoint with our
 // can artworks as style references and saves the result on the job.
 // Model: LAB_IMAGE_MODEL env var (default gpt-image-2.5-sunburst), falling
 // back once to gpt-image-2 if the model is rejected.
@@ -115,6 +116,18 @@ async function editImage(model, prompt, refs, withQuality) {
   return { b64, mime: 'image/png' }; // gpt-image default output
 }
 
+// Gives back the slot lab-art-start reserved (same logic lives there).
+async function refundArtSlot(keys) {
+  if (!Array.isArray(keys)) return;
+  const store = getStore('lab-rate-limits');
+  await Promise.all(keys.map(async k => {
+    if (typeof k !== 'string' || !k.startsWith('art/')) return;
+    const v = await store.get(k, { type: 'json' });
+    const n = (v && v.n) || 0;
+    if (n > 0) await store.setJSON(k, { n: n - 1 });
+  }));
+}
+
 exports.handler = async function (event) {
   if (event.httpMethod !== 'POST') return { statusCode: 405 };
 
@@ -145,6 +158,7 @@ exports.handler = async function (event) {
     const detail = (err && err.detail) || { message: String((err && err.message) || err).slice(0, 500) };
     console.error('lab-art-background error:', err && err.message, JSON.stringify(detail));
     await jobs.setJSON(jobId, { status: 'error', created: job.created, error: detail }).catch(() => {});
+    await refundArtSlot(job.slot).catch(e => console.error('lab-art-background refund error:', e && e.message));
   }
   return { statusCode: 200 };
 };
