@@ -3,6 +3,8 @@
 // Only works on a job lab-art-start created (status 'pending'), so limits
 // are already counted there. Calls the OpenAI image edit endpoint with our
 // can artworks as style references and saves the result on the job.
+// Model: LAB_IMAGE_MODEL env var (default gpt-image-2.5-sunburst), falling
+// back once to gpt-image-2 if the model is rejected.
 
 const fs = require('fs');
 const path = require('path');
@@ -48,14 +50,44 @@ function buildPrompt(concept) {
     + 'ABSOLUTELY NO text, letters, numbers, logos, banners or badges. Portrait, fills the whole frame.';
 }
 
+const DEFAULT_MODEL = 'gpt-image-2.5-sunburst';
+const FALLBACK_MODEL = 'gpt-image-2';
+
+function isModelError(d) {
+  return d.param === 'model' || d.code === 'model_not_found'
+    || /model/i.test(d.message) && /does not exist|not found|invalid/i.test(d.message);
+}
+
 async function paint(concept) {
+  const primary = process.env.LAB_IMAGE_MODEL || DEFAULT_MODEL;
+  const models = primary === FALLBACK_MODEL ? [primary] : [primary, FALLBACK_MODEL];
+  const prompt = String(buildPrompt(concept));
+  const refs = loadRefs();
+  let withQuality = true;
+  for (let i = 0; i < models.length; i++) {
+    try {
+      const img = await editImage(models[i], prompt, refs, withQuality);
+      console.log('lab-art-background: image model succeeded:', models[i]);
+      return img;
+    } catch (err) {
+      const d = err.detail;
+      if (!d) throw err;
+      console.warn('lab-art-background attempt failed:', models[i], JSON.stringify(d));
+      if (withQuality && d.param === 'quality') { withQuality = false; i--; continue; } // same model, no quality
+      if (isModelError(d) && i < models.length - 1) continue; // next model
+      throw err;
+    }
+  }
+}
+
+async function editImage(model, prompt, refs, withQuality) {
   const form = new FormData();
-  form.append('model', 'gpt-image-1');
-  form.append('quality', 'medium');
+  form.append('model', model);
+  if (withQuality) form.append('quality', 'medium');
   form.append('size', '1024x1536');
   form.append('n', '1');
-  form.append('prompt', String(buildPrompt(concept)));
-  for (const ref of loadRefs()) {
+  form.append('prompt', prompt);
+  for (const ref of refs) {
     form.append('image[]', new Blob([ref.data], { type: ref.type }), ref.name);
   }
 
@@ -80,7 +112,7 @@ async function paint(concept) {
   const data = await res.json();
   const b64 = data.data && data.data[0] && data.data[0].b64_json;
   if (!b64) throw new Error('no image returned');
-  return { b64, mime: 'image/png' }; // gpt-image-1 default output
+  return { b64, mime: 'image/png' }; // gpt-image default output
 }
 
 exports.handler = async function (event) {
