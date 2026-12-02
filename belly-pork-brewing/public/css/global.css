@@ -331,6 +331,10 @@ nav.site-nav {
   .site-nav .nav-cta { display: inline-flex; }
   .site-nav .nav-burger { display: none; }
 }
+/* Six links fit between logo and CTA on narrow desktops */
+@media (min-width: 900px) and (max-width: 1199px) {
+  .site-nav .nav-links { gap: 1.5rem; }
+}
 
 .nav-overlay {
   position: fixed;
@@ -390,6 +394,22 @@ nav.site-nav {
 .nav-mobile a:hover,
 .nav-mobile a:focus-visible,
 .nav-mobile a.active { color: var(--magenta); }
+
+/* Small magenta "NEW" tag beside a nav link */
+.nav-new {
+  display: inline-block;
+  margin-left: 0.5em;
+  padding: 0.2em 0.45em 0.15em;
+  background: var(--magenta);
+  color: var(--black);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
 
 .nav-mobile-close {
   position: absolute;

@@ -5,6 +5,7 @@
  * they never ship.
  *
  * Run with: node scripts/optimise-images.js
+ * Only some sources: node scripts/optimise-images.js can-blank.webp
  */
 
 const fs = require('fs');
@@ -64,6 +65,14 @@ const JOBS = [
     withoutEnlargement: true,
     quality: 82,
   },
+  {
+    // Beer Lab can mockup base (1536x1024). Label bounds in public/js/lab-label.js
+    // were measured on this exact framing: don't crop or resize differently.
+    src: 'can-blank.webp',
+    outputs: [{ name: 'lab-can-blank', widths: [1536] }],
+    withoutEnlargement: true,
+    quality: 78,
+  },
 ];
 
 function outFilename(name, width, isPrimary) {
@@ -80,7 +89,10 @@ async function run() {
   let converted = 0;
   let skipped = 0;
 
-  for (const job of JOBS) {
+  const only = process.argv.slice(2);
+  const jobs = only.length ? JOBS.filter(j => only.includes(j.src)) : JOBS;
+
+  for (const job of jobs) {
     const srcPath = path.join(SRC_DIR, job.src);
     if (!fs.existsSync(srcPath)) {
       console.log(`  skip  ${job.src} — not found in assets-src/`);

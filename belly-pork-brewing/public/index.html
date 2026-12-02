@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/global.css?v=5" />
+  <link rel="stylesheet" href="css/global.css?v=7" />
   <style>
     :root {
       --page-pad: 1.25rem;
@@ -588,6 +588,43 @@
     @media (min-width: 769px) {
       .beers-footer { padding: 0 5rem 4rem; }
       .beers-quiz-link { width: auto; }
+    }
+
+    /* ─── BEER LAB PROMO ─── */
+    .lab-promo {
+      padding: 4rem var(--page-pad);
+      display: flex;
+      flex-direction: column;
+      gap: 2.5rem;
+      overflow: hidden;
+    }
+    .lab-promo-title { font-size: clamp(2.8rem, 12vw, 6rem); }
+    .lab-promo-body {
+      font-size: 1.05rem;
+      line-height: 1.7;
+      color: var(--fg-muted);
+      margin-bottom: 2rem;
+      max-width: 36ch;
+    }
+    .lab-promo-can {
+      display: block;
+      width: 92%;
+      max-width: 520px;
+      height: auto;
+      margin: 0 auto 0.75rem;
+      border: 3px solid var(--black);
+      transform: rotate(-4deg);
+      box-shadow: 10px 10px 0 var(--black);
+    }
+
+    @media (min-width: 769px) {
+      .lab-promo {
+        padding: 8rem 5rem;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4rem;
+        align-items: center;
+      }
     }
 
     /* ─── ABOUT ─── */
@@ -1182,6 +1219,7 @@
     <ul class="nav-links">
       <li><a href="index.html#about">About</a></li>
       <li><a href="index.html#beers">Beers</a></li>
+      <li><a href="lab.html">Beer Lab <span class="nav-new">New</span></a></li>
       <li><a href="merch.html">Merch</a></li>
       <li><a href="reviews.html">Reviews</a></li>
       <li><a href="discover.html">Discover</a></li>
@@ -1198,6 +1236,7 @@
     <button class="nav-mobile-close" aria-label="Close menu">&#x2715;</button>
     <a href="index.html#about">About</a>
     <a href="index.html#beers">Beers</a>
+    <a href="lab.html">Beer Lab <span class="nav-new">New</span></a>
     <a href="merch.html">Merch</a>
     <a href="reviews.html">Reviews</a>
     <a href="discover.html">Discover</a>
@@ -1512,6 +1551,23 @@
 
   </section>
 
+  <!-- BEER LAB -->
+  <section class="lab-promo section--magenta" id="lab">
+    <div>
+      <p class="section-label">// New: The Beer Lab</p>
+      <h2 class="section-title lab-promo-title">Name Your Beer.<br>We'll Can It.</h2>
+      <p class="lab-promo-body">"Type a name, boy. I'll draw you a can. Browny's ideas stay in the bin." — Graham</p>
+      <a href="/lab.html" class="btn-primary">Open the Beer Lab</a>
+    </div>
+    <img
+      class="lab-promo-can"
+      src="images/lab-can-blank.webp"
+      width="1536" height="1024"
+      alt="A blank Belly Pork Brewing can, ready for your beer name"
+      loading="lazy"
+    />
+  </section>
+
   <!-- ABOUT -->
   <section class="about section--dark" id="about">
     <div class="about-copy">
@@ -1586,6 +1642,7 @@
       <ul>
         <li><a href="/#about">About Us</a></li>
         <li><a href="/#beers">The Beers</a></li>
+        <li><a href="/lab">Beer Lab</a></li>
         <li><a href="/#graham">Graham</a></li>
         <li><a href="/taproom">Tap Room</a></li>
         <li><a href="/reviews">Reviews</a></li>

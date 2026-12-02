@@ -9,6 +9,11 @@
 [functions.analyse-reviews]
   timeout = 30
 
+[[redirects]]
+  from = "/lab"
+  to = "/lab.html"
+  status = 200
+
 [[headers]]
   for = "/*"
   [headers.values]
